@@ -25,7 +25,7 @@ Client side of the 433 MHz radio protocol ([`radio-protocol.md`](../radio-protoc
 | `v1.3/` | The last blocking version, with subscribing. To use it, change a project's source paths and include directories from `PIC/...` to `PIC/v1.3/...` |
 
 ## Using it in an MPLAB X project
-1. Copy `template/rfclient_config.h` into the project folder and set `RF_CLIENT_ID`. Each client needs a unique ID, and 0x0000 and 0xFFFF are reserved.
+1. Copy `template/rfclient_config.h` into the project folder and set `RF_CLIENT_ID`. Each client needs a unique ID: take the next free one from [`client-ids.md`](../client-ids.md) and add the client to the list there.
 2. Add the source files by relative path, e.g. from `Documents/<name>/<name>.X`:
    - `../../MQTT bridge/PIC/lib/rfclient.c`, `rflink.c`, `cc1101.c`, `rflog.c`
    - `../../MQTT bridge/PIC/boards/advent_rx/board.c`, `selftest.c`
