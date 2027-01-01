@@ -34,7 +34,7 @@ static void on_event(const client_event_t *ev) {
 
     switch (ev->type) {
         case CLIENT_EV_REGISTERED:
-            log_puts("Registered with the bridge\r\n");
+            log_puts("Registered with the bridge ... ");
             break;
 
         case CLIENT_EV_PUBLISH_OK: // Nothing to do: the bridge has it
@@ -152,7 +152,7 @@ void main(void) {
     board_init();
     log_puts("\r\nrfclient sample\r\n");
     selftest_run(); // Optional
-    // client_set_log(log_puts); // Logs the library's radio exchanges. Also needs RF_LOG_LIBRARY = 1
+    //client_set_log(log_puts); // Logs the library's radio exchanges. Also needs RF_LOG_LIBRARY = 1
     client_start(on_event);
     publish_timer_init();
     ei();

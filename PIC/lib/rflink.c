@@ -132,11 +132,15 @@ void link_sleep_listen(void) {
     radio_strobe(CC1101_SWOR);          // Radio sleeps between polls once CSn goes high
 }
 
-// Transmit one frame after clear-channel assessment. In active mode the CC1101 only
-// leaves RX for TX on STX if RSSI is below the carrier-sense threshold and no packet
-// is being received (MCSM1.CCA_MODE = 11, datasheet Section 15.4); otherwise it
-// stays in RX.
-uint8_t link_send(const uint8_t *frame, uint8_t len) {
+// Start transmitting one frame, after clear-channel assessment. In active mode the CC1101
+// only leaves RX for TX on STX if RSSI is below the carrier-sense threshold and no packet is
+// being received (MCSM1.CCA_MODE = 11, datasheet Section 15.4); otherwise it stays in RX.
+//
+// Returns as soon as the radio has been told to send. The end of the packet raises
+// link_event (GDO2 falls); if the channel was busy, nothing does. Then call link_sent().
+// Leave the radio alone in between: no SPI while it transmits, as a nearby antenna can upset
+// the clock.
+void link_send(const uint8_t *frame, uint8_t len) {
     link_idle();
     set_mode(1);
     radio_strobe(CC1101_SFRX);
@@ -154,51 +158,45 @@ uint8_t link_send(const uint8_t *frame, uint8_t len) {
 
     radio_strobe(CC1101_SRX);
     __delay_us(RF_CCA_SETTLE_US);          // RX settled and RSSI valid
+    link_clear_event();                 // Someone else's packet may have ended meanwhile
     radio_strobe(CC1101_STX);
+}
 
-    uint8_t s = 0;
-    for (uint8_t i = 0; i < 20; i++) {  // >= 200 us; RX -> TX takes tens of us
-        s = radio_strobe(CC1101_SNOP) & STATE_MASK;
-        if (s == STATE_TX) {
+// RXBYTES and TXBYTES can be misread if the radio updates them during the SPI read, so read
+// until two reads agree (CC1101 datasheet Section 10.3), but not for ever.
+static uint8_t read_count(uint8_t addr) {
+    uint8_t a, b = radio_read_status(addr);
+    for (uint8_t i = 0; i < 8; i++) {
+        a = b;
+        b = radio_read_status(addr);
+        if (a == b) {
             break;
         }
-        __delay_us(10);
     }
-    if (s != STATE_TX) {                // Still in RX: channel busy
-        link_idle();
-        radio_strobe(CC1101_SFTX);
-        return LINK_BUSY;
-    }
+    return b;
+}
 
-    // TXOFF_MODE = RX: the radio goes to RX at the end of the packet. A full frame
-    // takes about 2.3 ms; allow over 10 ms.
-    for (uint16_t i = 0; i < 1000; i++) {
-        s = radio_strobe(CC1101_SNOP) & STATE_MASK;
-        if (s == STATE_RX) {
-            in_rx = 1;
-            link_clear_event();         // Raised by the end of our own packet. A reply takes
-                                        // at least 0.5 ms to arrive, so none is missed
-            return LINK_OK;
-        }
-        if (s == STATE_TXFIFO_UFLOW) {
-            break;
-        }
-        __delay_us(10);
+// What became of the frame given to link_send(). Call it when link_event is raised, or when
+// it has had time to be sent. GDO2 alone cannot tell: if the channel was busy, the end of the
+// other packet lowers it too. An empty TX FIFO means that ours has gone.
+uint8_t link_sent(void) {
+    uint8_t s = radio_strobe(CC1101_SNOP) & STATE_MASK;
+    uint8_t n = read_count(CC1101_TXBYTES);
+    uint8_t r;
+
+    if (s == STATE_TXFIFO_UFLOW || s == STATE_IDLE || (n & 0x80)) {
+        r = LINK_ERROR;                 // Also what a radio that does not answer looks like
+    } else if (n == 0) {
+        in_rx = 1;                      // TXOFF_MODE = RX: there now, or within microseconds
+        return LINK_OK;
+    } else if (s == STATE_RX) {
+        r = LINK_BUSY;                  // It never left RX
+    } else {
+        return LINK_SENDING;
     }
     link_idle();
     radio_strobe(CC1101_SFTX);
-    return LINK_ERROR;
-}
-
-// RXBYTES can be misread if the radio updates it during the SPI read, so read
-// until two reads agree (CC1101 datasheet Section 10.3).
-static uint8_t rx_bytes(void) {
-    uint8_t a, b = radio_read_status(CC1101_RXBYTES);
-    do {
-        a = b;
-        b = radio_read_status(CC1101_RXBYTES);
-    } while (a != b);
-    return a;
+    return r;
 }
 
 // Read one complete packet (GDO2 has fallen). In active mode the radio is back in RX
@@ -214,8 +212,7 @@ static void drop_fifo(void) {
     }
 }
 
-uint8_t link_read(void) {
-    uint8_t n = rx_bytes();
+static uint8_t read_packet(uint8_t n) {     // n: RXBYTES
     if (n & 0x80) {
         lib_log_puts("RX: FIFO overflow\r\n");
         drop_fifo();
@@ -253,6 +250,10 @@ uint8_t link_read(void) {
     return len;
 }
 
+uint8_t link_read(void) {
+    return read_packet(read_count(CC1101_RXBYTES));
+}
+
 // Next good packet from active RX, without waiting. Several packets may have arrived, or
 // none: GDO2 also falls when the radio drops a packet or its FIFO overflows.
 //
@@ -267,13 +268,14 @@ uint8_t link_poll(void) {
         if (RADIO_GDO2) {
             return 0;
         }
-        if (rx_bytes() == 0 || RADIO_GDO2) {
+        uint8_t n = read_count(CC1101_RXBYTES);
+        if (n == 0 || RADIO_GDO2) {
             return 0;
         }
         if (link_event) {
             continue;                   // Another packet came and went meanwhile: count again
         }
-        uint8_t len = link_read();
+        uint8_t len = read_packet(n);
         if (len) {
             return len;
         }

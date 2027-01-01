@@ -10,4 +10,6 @@
 #define RF_CLIENT_ID            0x0A04
 
 #define RF_LOG                  1       // Serial log helper (rflog.h) on TP1, 38400 8N1
+#define RF_LOG_LIBRARY          1
+
 #endif

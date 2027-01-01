@@ -72,7 +72,7 @@ void main(void) {
 
 **ISR rules**
 - Every application needs an ISR that calls `client_isr()` first (from version 2.1). It only clears the library's interrupt flags and notes the events, for `client_run()` to deal with. Without it, or without `ei()`, a publish never completes.
-- Keep the ISR short, ideally under 100 µs. A long one while a frame is being sent can make the library miss that it started, and report the channel as busy.
+- Keep the ISR short, as with any ISR. From version 2.3 the library has no strict timing of its own.
 - The ISR must clear the application's own flags. Share data with the main loop through `volatile` variables.
 
 **Main loop rules**
@@ -118,7 +118,7 @@ The solder-joint self-test takes about 1650 words of flash, so it is left out by
 To use another speed, change these together in the board's files: `OSCFRQ` in `clock_init()`, `_XTAL_FREQ` and `LOG_SPBRG`. Only 4 MHz has been tested.
 - Up to 16 MHz should need nothing else.
 - At 32 MHz, SPI at FOSC/4 is 8 MHz, over the CC1101's 6.5 MHz limit for bursts without gaps, so also change `spi_init()` to FOSC/16. The PIC needs at least 2.5 V above 16 MHz.
-- Below 4 MHz is not recommended: the check that a transmission has started could miss a short frame (about 0.5 ms) and report the channel as busy.
+- Below 4 MHz is untested. Everything the library does while awake would take longer.
 
 ## Resources the library uses
 - The CC1101 on MSSP1, plus the board's CSn, SO and GDO2 pins
@@ -131,6 +131,7 @@ To use another speed, change these together in the board's files: `OSCFRQ` in `c
 - A request sends HELLO if the client is not registered, then TOPIC if the bridge does not have the topic, then PUB. After `UNKNOWN_CLIENT` or `UNKNOWN_IDX` (e.g. the bridge rebooted) it starts again from HELLO, once.
 - Each message is tried `RF_UPLINK_ATTEMPTS` times, with a random back-off between tries, if there is no ACK, the channel is busy or the bridge answers `BUSY`. The library then gives up on the request. `REJECTED` is not retried.
 - The radio is asleep between requests and during back-off, and receives only while waiting for an ACK. HELLO sends `wake_ms` = 0, so the bridge never tries to wake the client.
+- While the radio transmits, the PIC waits for its interrupt and leaves the SPI bus alone (from version 2.3), so that a nearby antenna is less likely to upset it. Keep the antenna away from the board and wiring all the same.
 - The radio's configuration is checked, and the radio recalibrated, at the start of each request.
 - LFINTOSC varies from 26.5 to 36 kHz, so the ACK wait and back-off settings are minimums. The real times are up to 36 % longer.
 - The uplink sequence number increments for every new message, HELLO included. The bridge must process every HELLO regardless of its sequence number.
@@ -138,4 +139,4 @@ To use another speed, change these together in the board's files: `OSCFRQ` in `c
 
 ## Not yet in the library
 - Subscribing (SUB, PING, receiving messages) in the version 2 API; UNSUB.
-- Other boards: add a `boards/<name>/` folder providing the `board.h` items listed at its top, plus `board_init()`.
+- Other boards. Each needs a `board.h` with the items listed at the top of `boards/advent_rx/board.h`, and a `board.c` with the configuration bits and `board_init()`. If only one project uses the board, keep both files in that project's folder and leave `boards/advent_rx` out of its sources and include directories (e.g. `Distance sensor/DistanceSensor.X`). If several will, add a `boards/<name>/` folder here.

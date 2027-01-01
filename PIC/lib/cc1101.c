@@ -1,6 +1,7 @@
 /*
  * cc1101.c - SPI (MSSP1) and CC1101 access, reset, ID check and configuration.
- * From Advent lights Radio.X; the only change is the PA setting (RF_TX_PA).
+ * From Advent lights Radio.X; the changes are the PA setting (RF_TX_PA) and the time limit in
+ * spi_xfer().
  */
 
 #include "board.h"
@@ -18,9 +19,18 @@ void spi_init(void) {
     SSP1CON1 = 0b00100000;              // SSPEN = 1, CKP = 0, SSPM = 0000: host, FOSC/4 = 1 MHz
 }
 
+// A byte takes 8 us, so waiting for it is quicker than an interrupt. The limit is for a byte
+// that never finishes: the MSSP takes its clock back in from the SCK pin, so interference
+// there can lose an edge. Returns 0xFF then, which as a chip status means "not ready".
 uint8_t spi_xfer(uint8_t out) {
     SSP1BUF = out;
-    while (!SSP1STATbits.BF);           // Wait for the byte to finish
+    for (uint8_t i = 0; !SSP1STATbits.BF; i++) {
+        if (i == 50) {                  // At least 200 us
+            SSP1CON1 = 0;               // Drops the part-finished byte
+            spi_init();
+            return 0xFF;
+        }
+    }
     return SSP1BUF;                     // Reading clears BF
 }
 

@@ -37,8 +37,7 @@
  *         }
  *     }
  *
- * Keep the ISR short, ideally under 100 us. A long one while a frame is being sent can make
- * the library miss that it started, and report the channel as busy.
+ * Keep the ISR short, as with any ISR. The library has no strict timing of its own.
  *
  * The PIC must run at 4 MHz. board_init() sets this; do not change the clock afterwards.
  *
@@ -54,7 +53,7 @@
 
 #include <stdint.h>
 
-#define RFCLIENT_VERSION        "2.2"
+#define RFCLIENT_VERSION        "2.3"
 
 // ---------------------------------------------------------------------------
 // Events
@@ -102,8 +101,8 @@ void client_start(client_handler_t handler);
 // is ever received or timed out, and a publish never completes.
 void client_isr(void);
 
-// Do whatever is due, one step per call, and return. Blocks only while a frame is being
-// sent (a few ms). Clears the watchdog.
+// Do whatever is due, one step per call, and return. The longest step, preparing the radio
+// and loading a frame, takes a few ms. Clears the watchdog.
 void client_run(void);
 
 // 1 if the library has nothing to do until one of its interrupts. If 0, call client_run()

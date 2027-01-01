@@ -62,6 +62,7 @@
 #define CC1101_VERSION      0x31
 #define CC1101_RSSI         0x34
 #define CC1101_MARCSTATE    0x35        // Main radio state machine state (datasheet Section 29.3)
+#define CC1101_TXBYTES      0x3A        // Bit 7 = TX FIFO underflow, bits 6:0 = byte count
 #define CC1101_RXBYTES      0x3B        // Bit 7 = RX FIFO overflow, bits 6:0 = byte count
 
 // Multi-byte registers

@@ -19,10 +19,11 @@
 #include <stdint.h>
 #include "rfclient_cfg.h"
 
-// link_send() results
+// link_sent() results
 #define LINK_OK         0       // Sent; radio now in RX
 #define LINK_BUSY       1       // Channel not clear (CCA); nothing sent, radio IDLE
 #define LINK_ERROR      2       // Radio did not finish the packet; radio IDLE
+#define LINK_SENDING    3       // Still sending
 
 // Received packet: link_rx[0] = length, then the frame, then RSSI and LQI/CRC.
 extern uint8_t link_rx[64];
@@ -41,7 +42,9 @@ uint8_t  link_check(void);      // 1 if the CC1101 still holds its configuration
 void     link_calibrate(void);  // Calibrate the synthesizer (radio left IDLE)
 void     link_idle(void);
 void     link_sleep_listen(void);   // Enter WOR; clears link_event
-uint8_t  link_send(const uint8_t *frame, uint8_t len);
+void     link_send(const uint8_t *frame, uint8_t len);     // Start sending; clears link_event. Then wait for link_event,
+                                // with a time limit as nothing is raised if the channel was busy
+uint8_t  link_sent(void);       // Then: how did it go? LINK_OK etc.
 uint8_t  link_read(void);       // Read a complete packet from the RX FIFO; returns the frame length, 0 if none or bad
 uint8_t  link_poll(void);       // Next good packet from active RX, without waiting; returns the frame length or 0
 void     link_power_down(void); // Radio to SLEEP; link_idle() or link_send() wakes it

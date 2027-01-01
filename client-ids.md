@@ -2,7 +2,7 @@
 
 _The only list of client IDs. Add a client here, and commit it, before building its firmware._
 
-**Next free: `0x0A06`**
+**Next free: `0x0A07`**
 
 | ID | Client | Project |
 |---|---|---|
@@ -10,7 +10,8 @@ _The only list of client IDs. Add a client here, and commit it, before building 
 | `0x0A02` | RF test | `RF test` |
 | `0x0A03` | On Air switch | `Switch E07` |
 | `0x0A04` | Library sample | `MQTT bridge/PIC/Sample.X` |
-| `0x0A05` | Distance sensor 1 (`sensors/distance-1`) | `Distance sensor` |
+| `0x0A05` | Distance sensor 1 (`sensors/distance-1`) | `Distance sensor/DistanceSensor.X` |
+| `0x0A06` | Temperature/humidity sensor 1 (`sensors/temp-1`, `sensors/humidity-1`, `sensors/battery-1`) | `Temperature/TemperatureSensor.X` |
 
 ## Rules
 - Take the next free number, add a row, and update "Next free". Set the ID as `RF_CLIENT_ID` in the project's `rfclient_config.h`.

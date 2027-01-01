@@ -11,24 +11,27 @@
  *
  * States, moved on by client_run():
  *
- *   IDLE --client_publish()--> BEGIN --> SEND --sent--> WAIT_ACK --ACK--> SEND (next message)
- *                                         ^  |              |             or IDLE + event
- *                                         |  +-- busy --+   | timeout, or bridge BUSY
- *                                         |             v   v
- *                                         +--timer--- BACKOFF    (IDLE + event after
- *                                                                 RF_UPLINK_ATTEMPTS)
+ *   IDLE --client_publish()--> BEGIN --> SEND --> SENDING --sent--> WAIT_ACK --ACK--> SEND
+ *                                         ^          |                 |     (next message)
+ *                                         |          | busy            |     or IDLE + event
+ *                                         |          v                 |
+ *                                         +-timer- BACKOFF <-----------+
+ *                                                         timeout, or bridge BUSY
+ *                                         (IDLE + event after RF_UPLINK_ATTEMPTS)
  *
- * WAIT_ACK and BACKOFF wait for an interrupt, so the application may sleep in them:
- *   GDO2 falling (IOC)   a packet has ended, or been dropped by the radio. What it was is
- *                        found by reading the FIFO; one edge can stand for several packets.
- *   Timer0               the ACK timeout or the back-off has run out.
+ * SENDING, WAIT_ACK and BACKOFF wait for an interrupt, so the application may sleep in them:
+ *   GDO2 falling (IOC)   a packet has ended, ours or a received one, or been dropped by the
+ *                        radio. The FIFOs say which; one edge can stand for several packets.
+ *   Timer0               the time allowed for sending, the ACK timeout or the back-off has run
+ *                        out.
  * The application's ISR calls client_isr(), which only clears the hardware flags and sets
  * link_event and timer_event. Everything else, SPI included, happens in client_run().
  *
  * Sequence numbers: the uplink seq increments for every new message (retries keep it),
  * including across HELLO, so a HELLO never repeats the seq of the message before it.
  *
- * Power: the CC1101 is in SLEEP in IDLE and BACKOFF, and receiving in WAIT_ACK.
+ * Power: the CC1101 is in SLEEP in IDLE and BACKOFF, sending in SENDING (or receiving, if the
+ * channel was busy) and receiving in WAIT_ACK.
  */
 
 #include "board.h"
@@ -50,7 +53,8 @@
 #define COUNTS(ms)          ((uint16_t)((ms) * 36UL + 1UL))    // + 1: the first may be a part count
 
 #define ACK_COUNTS          COUNTS(RF_ACK_WAIT_MS)
-#define PACKET_COUNTS       COUNTS(5)   // The rest of a packet that is arriving (2.3 ms at most)
+#define PACKET_COUNTS       COUNTS(5)   // A packet to be sent, or the rest of one that is arriving
+                                        // (2.3 ms at most)
 #define BACKOFF_MIN_COUNTS  COUNTS(RF_BACKOFF_MIN_MS)
 #define BACKOFF_MAX_COUNTS  COUNTS(RF_BACKOFF_MAX_MS)
 
@@ -66,6 +70,7 @@ typedef enum {
     ST_IDLE,            // No request
     ST_BEGIN,           // New request: get the radio ready and choose the first message
     ST_SEND,            // The frame in tx is due to be sent
+    ST_SENDING,         // Radio told to send it; Timer0 running. No SPI until it has finished
     ST_WAIT_ACK,        // Sent; radio in RX, Timer0 running
     ST_BACKOFF          // Waiting to send it again; radio asleep, Timer0 running
 } state_t;
@@ -420,12 +425,33 @@ static void step_begin(void) {
 }
 
 static void step_send(void) {
-    uint8_t r = link_send(tx, tx_len);  // Clears link_event, which our own packet raises too
+    link_send(tx, tx_len);              // Clears link_event
+    timer_start(PACKET_COUNTS);
+    state = ST_SENDING;
+}
+
+static void step_sending(void) {
+    uint8_t expired = timer_event;
+    if (!expired) {
+        if (!link_event) {
+            return;                     // Woken by something else
+        }
+        link_clear_event();
+        if (RADIO_GDO2) {
+            return;                     // Another packet has already begun: its end raises
+        }                               // link_event again
+    }
+
+    uint8_t r = link_sent();
+    if (r == LINK_SENDING && !expired) {
+        return;
+    }
     if (r == LINK_OK) {
         ack_extended = 0;
         timer_start(ACK_COUNTS);
         state = ST_WAIT_ACK;
-        return;
+        link_event = 1;                 // If we were slow to get here, the ACK may already be in
+        return;                         // the FIFO: look once before sleeping
     }
     log_up();
     lib_log_puts(r == LINK_BUSY ? "channel busy\r\n" : "radio error\r\n");
@@ -533,6 +559,9 @@ void client_run(void) {
         break;
     case ST_SEND:
         step_send();
+        break;
+    case ST_SENDING:
+        step_sending();
         break;
     case ST_WAIT_ACK:
         step_wait_ack();
